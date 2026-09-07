@@ -105,10 +105,10 @@ func TestRunRefusesWhenNothingWouldRun(t *testing.T) {
 	}
 }
 
-// TestRunFromEditorAdvancesToNextStep checks that finishing a block parks the
-// cursor on the next step, past the output block just written — so working
-// through a runbook never requires scrolling between steps.
-func TestRunFromEditorAdvancesToNextStep(t *testing.T) {
+// TestRunFromEditorStaysOnTheStep checks that finishing a block leaves the
+// cursor on the step that ran — its output has to be read before moving on, so
+// advancing is the next-step key's job, never a side effect of running.
+func TestRunFromEditorStaysOnTheStep(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("posix-shell capture test")
 	}
@@ -129,14 +129,16 @@ func TestRunFromEditorAdvancesToNextStep(t *testing.T) {
 			_, _, row, _ = tu.editor.GetCursor()
 		})
 		if strings.Contains(text, "aaa_111") && strings.Contains(text, "```output") {
-			want := rowOf(text, "- echo bbb_222")
-			if row == want {
-				return // cursor advanced onto the next step
+			// Let any stray post-run cursor move land before judging.
+			time.Sleep(500 * time.Millisecond)
+			onMain(tu.app, func() {
+				text = tu.editor.GetText()
+				_, _, row, _ = tu.editor.GetCursor()
+			})
+			if want := rowOf(text, "- echo aaa_111"); row != want {
+				t.Fatalf("cursor on row %d, want it left on the step that ran, row %d\n%s", row, want, text)
 			}
-			// give the post-run advance a moment to land
-			if time.Now().After(deadline.Add(-2 * time.Second)) {
-				t.Fatalf("cursor on row %d, want next step row %d\n%s", row, want, text)
-			}
+			return
 		}
 		time.Sleep(80 * time.Millisecond)
 	}

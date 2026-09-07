@@ -142,14 +142,6 @@ func TestNextPrevStepRow(t *testing.T) {
 	}
 }
 
-func TestStepRowAtOrAfter(t *testing.T) {
-	lines := sampleDoc()
-	first := RunnableSteps(lines, DefaultIndentSpaces)[0].Row
-	if row, ok := StepRowAtOrAfter(lines, first, DefaultIndentSpaces); !ok || row != first {
-		t.Errorf("StepRowAtOrAfter(%d) = (%d, %v), want (%d, true)", first, row, ok, first)
-	}
-}
-
 // TestHasRunnableStepMatchesTheEnginesReach checks the pre-flight used by F5:
 // a cursor in the prose above a block sees that block, a cursor in the trailing
 // documentation sees nothing.

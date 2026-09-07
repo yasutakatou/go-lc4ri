@@ -37,7 +37,7 @@ Three things happen, always in this order:
 |---|---|---|
 | **①** | **Runbook** (top pane) | Put the cursor on a step and press **`F5`**. `Ctrl-N` / `Ctrl-P` jump to the next / previous step, so you never scroll looking for one. |
 | **②** | **Terminal** (bottom pane) | The step runs there, in a real shell you can also type into yourself. |
-| **③** | ` ```output ` **block** | Its output is written **back into the runbook**, right under the step. Then the cursor moves on to the next step by itself. |
+| **③** | ` ```output ` **block** | Its output is written **back into the runbook**, right under the step. The cursor stays on that step, so you can read the result before moving on with `Ctrl-N`. |
 
 A **step** is one of exactly three things — everything else in the document is
 documentation that is never executed:
@@ -70,11 +70,11 @@ the document is left untouched — no empty ` ```output ` block, no green
   editable ` ```output ` block; `Ctrl-S` saves. `F9` runs the **whole document**
   top to bottom; `F8` **cancels** a run in progress.
 - **Step-by-step navigation** — `Ctrl-N` / `Ctrl-P` jump straight to the next /
-  previous runnable step, and finishing a run parks the cursor on the step that
-  comes after it: a whole runbook can be worked through with `F5` alone, without
-  scrolling. The status bar always names the command `F5` would run from where
-  the cursor is — and tells you when there is none, instead of running nothing
-  silently.
+  previous runnable step, without scrolling. A finished run never moves the
+  cursor for you: it stays on the step that ran so its output is read first, and
+  advancing is an explicit `Ctrl-N`. The status bar always names the command
+  `F5` would run from where the cursor is — and tells you when there is none,
+  instead of running nothing silently.
 - **Text selection** — hold `Shift` while moving the cursor (or `Shift`+click)
   in the editor to select a range of text, then cut / copy / paste it.
 - **Markdown preview** — `F3` renders the document full-screen as styled,
@@ -180,10 +180,10 @@ around it:
   look like a list item is never mistaken for a step. Both keys are consumed
   **only while the editor is focused** — the shell keeps `Ctrl-N` / `Ctrl-P`
   for its own history navigation.
-- **After a run finishes the cursor advances by itself** to the first step past
-  the ` ```output ` block that was just written. Working through a runbook is
-  therefore `F5`, `F5`, `F5` — with `Ctrl-N` available whenever you want to skip
-  a step rather than run it.
+- **After a run finishes the cursor stays where it is**, on the block that just
+  ran, so its ` ```output ` block is read before anything else happens. Working
+  through a runbook is therefore `F5`, check the output, `Ctrl-N` — the move to
+  the next step is always yours to make.
 
 If there is no step in the requested direction the cursor stays where it is and
 the status bar says so.

@@ -73,13 +73,6 @@ type runSession struct {
 	committed strings.Builder // guarded by tui.capMu
 }
 
-// postStart returns the index, in the rendered document, of the first line
-// after the run's output block — i.e. where to look for the next step once the
-// block has finished.
-func (s *runSession) postStart(total int) int {
-	return total - len(s.post)
-}
-
 // reMarkerTail parses the exit status (and optional working directory) appended
 // to a command's end marker line, e.g. "EC=0;PWD=/home/user".
 var reMarkerTail = regexp.MustCompile(`^EC=(-?\d+)(?:;PWD=(.*))?$`)
@@ -467,26 +460,6 @@ func (t *tui) jumpStep(dir int) {
 	t.refreshStatus()
 }
 
-// advanceAfterRun moves the cursor to the first step past the output block a
-// run has just written, so a runbook is worked through with F5 alone — no
-// scrolling between steps. It stays put when the block that ran was the last
-// one in the document.
-func (t *tui) advanceAfterRun(sess *runSession) {
-	if sess == nil || len(sess.post) == 0 {
-		return
-	}
-	lines := strings.Split(t.editor.GetText(), "\n")
-	start := sess.postStart(len(lines))
-	if start <= sess.row || start >= len(lines) {
-		return
-	}
-	row, ok := StepRowAtOrAfter(lines, start, DefaultIndentSpaces)
-	if !ok {
-		return
-	}
-	t.moveCursorToRow(row)
-}
-
 // resizeTerm grows (delta>0) or shrinks (delta<0) the terminal pane.
 func (t *tui) resizeTerm(delta int) {
 	t.termWeight += delta
@@ -733,7 +706,9 @@ func (t *tui) runEngine(lines []string, startIdx int, sess *runSession, stopAtBo
 			t.flash(t.noStepHint())
 			return
 		}
-		t.advanceAfterRun(sess)
+		// The cursor deliberately stays on the block that just ran: its
+		// output has to be read before moving on. The nextStep key jumps to
+		// the following step once you are ready for it.
 		t.refreshStatus()
 	})
 }
@@ -1354,9 +1329,9 @@ func (t *tui) showHelp() {
                   if you re-run that block.
                   ([yellow]Ctrl-Enter[-] also runs, on terminals that
                   report the modifier — iTerm2 / kitty / …)
-                  When the run finishes the cursor moves on to the
-                  next step by itself, so a runbook is worked through
-                  with [yellow]%RUN%[-] alone — no scrolling in between.
+                  When the run finishes the cursor stays on the block
+                  that ran, so its output can be checked before you
+                  move on with [yellow]%NEXTSTEP%[-].
     [yellow]%NEXTSTEP%[-] / [yellow]%PREVSTEP%[-]  jump to the next / previous runnable step
                   (editor only — the shell keeps these keys)
     [yellow]%RUNALL%[-]           run the whole document top to bottom, output

@@ -160,17 +160,6 @@ func PrevStepRow(lines []string, from, tabWidth int) (int, bool) {
 	return 0, false
 }
 
-// StepRowAtOrAfter returns the row of the first step at or after `from` — where
-// the cursor should land when advancing past a block that has just run.
-func StepRowAtOrAfter(lines []string, from, tabWidth int) (int, bool) {
-	for _, s := range RunnableSteps(lines, tabWidth) {
-		if s.Row >= from {
-			return s.Row, true
-		}
-	}
-	return 0, false
-}
-
 // truncateRunes shortens s to at most n runes, marking the cut with an ellipsis.
 func truncateRunes(s string, n int) string {
 	r := []rune(s)
