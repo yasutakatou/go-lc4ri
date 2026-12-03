@@ -13,3 +13,7 @@ func killProcessGroup(c *exec.Cmd) {
 		_ = c.Process.Kill()
 	}
 }
+
+// setDetachedProcAttr is a no-op on Windows (git there prompts through
+// GIT_TERMINAL_PROMPT / GCM_INTERACTIVE, which the caller disables).
+func setDetachedProcAttr(c *exec.Cmd) {}

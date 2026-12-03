@@ -25,3 +25,11 @@ func killProcessGroup(c *exec.Cmd) {
 	}
 	_ = c.Process.Kill()
 }
+
+// setDetachedProcAttr starts the child in a new session: it has no controlling
+// terminal, so nothing it spawns (git → ssh / credential helpers) can open
+// /dev/tty and prompt into the TUI's screen. The session leader also leads its
+// own process group, so killProcessGroup still reaches the whole tree.
+func setDetachedProcAttr(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}

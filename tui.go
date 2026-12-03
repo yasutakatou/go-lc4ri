@@ -62,6 +62,17 @@ type tui struct {
 	capDone      chan ExecResult // signalled when the command's end marker arrives
 	idleTimer    *time.Timer     // inactivity timeout for the current command
 	capSeq       int             // unique id source
+
+	// Git integration (tui_git.go). git holds the effective settings —
+	// config.json, overlaid by GO_LC4RI_GIT_* variables, overlaid by the
+	// in-app form; gitFile / gitEnv remember the first two so "Save" never
+	// copies an environment-only secret into the file.
+	git     GitConfig
+	gitFile GitConfig
+	gitEnv  map[string]string
+	gitAuth *gitAuth // caches GitHub App installation tokens
+	gitInit bool
+	gitBusy bool // a pull / push is in flight (guarded by capMu)
 }
 
 // runSession is the document state for one F5 run: the lines surrounding the
@@ -213,6 +224,7 @@ func (t *tui) build(content string) error {
 	if t.keys == nil { // defensive: run with the built-in bindings
 		t.keys, _ = resolveKeybindings(nil)
 	}
+	t.initGit()
 	t.editor = &markedEditor{TextArea: tview.NewTextArea()}
 	t.editor.SetWrap(false)
 	t.editor.SetText(content, false)
@@ -283,8 +295,22 @@ func (t *tui) onKey(ev *tcell.EventKey) *tcell.EventKey {
 		if t.overlay == "help" {
 			if ev.Key() == tcell.KeyEsc || t.keys[actHelp].matches(ev) {
 				t.closeOverlay()
+				return nil
+			}
+			// Let the help text scroll when it is taller than the screen.
+			switch ev.Key() {
+			case tcell.KeyUp, tcell.KeyDown, tcell.KeyPgUp, tcell.KeyPgDn, tcell.KeyHome, tcell.KeyEnd:
+				return ev
 			}
 			return nil
+		}
+		// A git error panel is read-only: Esc or Enter dismisses it.
+		if t.overlay == "gitresult" {
+			if ev.Key() == tcell.KeyEsc || ev.Key() == tcell.KeyEnter {
+				t.closeOverlay()
+				return nil
+			}
+			return ev
 		}
 		// The Markdown preview is read-only: everything except the toggle-back
 		// keys passes through so the TextView's own scrolling (arrows, PgUp/Dn,
@@ -320,6 +346,15 @@ func (t *tui) onKey(ev *tcell.EventKey) *tcell.EventKey {
 		return nil
 	case t.keys[actCancel].matches(ev):
 		t.cancelRun()
+		return nil
+	case t.keys[actGitPull].matches(ev):
+		t.gitPull()
+		return nil
+	case t.keys[actGitPush].matches(ev):
+		t.gitPush()
+		return nil
+	case t.keys[actGitSettings].matches(ev):
+		t.showGitSettings()
 		return nil
 	case ev.Key() == tcell.KeyCtrlR:
 		// Fixed convenience alias for "run", independent of whatever key the
@@ -1235,10 +1270,11 @@ func (t *tui) refreshStatus() {
 // tail of the line is the part that gets clipped.
 func (t *tui) keyLine() string {
 	return fmt.Sprintf(
-		"[grey]%s[-]:help [grey]%s[-]:run [grey]%s/%s[-]:step [grey]%s[-]:save [grey]%s[-]:switch [grey]%s[-]:run-all [grey]%s[-]:cancel [grey]%s[-]:preview [grey]%s/%s[-]:resize [grey]%s[-]:quit",
+		"[grey]%s[-]:help [grey]%s[-]:run [grey]%s/%s[-]:step [grey]%s[-]:save [grey]%s[-]:switch [grey]%s[-]:run-all [grey]%s[-]:cancel [grey]%s[-]:preview [grey]%s/%s[-]:resize [grey]%s/%s/%s[-]:git-pull/push/settings [grey]%s[-]:quit",
 		t.keyLabel(actHelp), t.keyLabel(actRun), t.keyLabel(actNextStep), t.keyLabel(actPrevStep),
 		t.keyLabel(actSave), t.keyLabel(actFocus), t.keyLabel(actRunAll), t.keyLabel(actCancel),
-		t.keyLabel(actPreview), t.keyLabel(actResizeShrink), t.keyLabel(actResizeGrow), t.keyLabel(actQuit))
+		t.keyLabel(actPreview), t.keyLabel(actResizeShrink), t.keyLabel(actResizeGrow),
+		t.keyLabel(actGitPull), t.keyLabel(actGitPush), t.keyLabel(actGitSettings), t.keyLabel(actQuit))
 }
 
 // flash writes a transient message to the status bar's first row (until the
@@ -1251,14 +1287,25 @@ func (t *tui) flash(msg string) {
 // Help overlay.
 // =========================================================================
 
+// modalWrap centres p in a width × height box. The box shrinks to the screen
+// when the terminal is smaller, so a dialog is never pushed off the left / top
+// edge: the outer flex's draw callback runs before it lays out its items and
+// clamps the fixed sizes to the space actually available.
 func (t *tui) modalWrap(p tview.Primitive, width, height int) tview.Primitive {
-	return tview.NewFlex().
+	inner := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(nil, 0, 1, false).
-		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
-			AddItem(nil, 0, 1, false).
-			AddItem(p, height, 0, true).
-			AddItem(nil, 0, 1, false), width, 0, true).
+		AddItem(p, height, 0, true).
 		AddItem(nil, 0, 1, false)
+	outer := tview.NewFlex().
+		AddItem(nil, 0, 1, false).
+		AddItem(inner, width, 0, true).
+		AddItem(nil, 0, 1, false)
+	outer.SetDrawFunc(func(_ tcell.Screen, x, y, w, h int) (int, int, int, int) {
+		outer.ResizeItem(inner, min(width, w), 0)
+		inner.ResizeItem(p, min(height, h), 0)
+		return x, y, w, h
+	})
+	return outer
 }
 
 func (t *tui) closeOverlay() {
@@ -1348,6 +1395,14 @@ func (t *tui) showHelp() {
     a real OS shell — works like any terminal when focused
     keys (incl. Ctrl-C) go to the shell; type 'exit' to quit
 
+  [aqua::b]Git[-:-:-]
+    [yellow]%GITPULL%[-]           pull: check out the configured branch and pull it
+                  (the runbook is reloaded if it changed and is saved)
+    [yellow]%GITPUSH%[-]          push: save, then add -A / commit / push to a new
+                  branch named by the template ({repo}-{date}-{time})
+    [yellow]%GITSET%[-]       git settings: repository, branch, PAT / GitHub App
+                  (also via GO_LC4RI_GIT_* variables or config.json)
+
   [aqua::b]Application[-:-:-]
     [yellow]%HELP%[-]           this help
     [yellow]%PREVIEW%[-]           Markdown preview (see Editor section)
@@ -1369,9 +1424,12 @@ func (t *tui) showHelp() {
 		"%QUIT%", t.keyLabel(actQuit),
 		"%NEXTSTEP%", t.keyLabel(actNextStep),
 		"%PREVSTEP%", t.keyLabel(actPrevStep),
+		"%GITPULL%", t.keyLabel(actGitPull),
+		"%GITPUSH%", t.keyLabel(actGitPush),
+		"%GITSET%", t.keyLabel(actGitSettings),
 	)
 	help.SetText(replacer.Replace(tmpl))
 	t.overlay = "help"
-	t.pages.AddPage("help", t.modalWrap(help, 68, 40), true, true)
+	t.pages.AddPage("help", t.modalWrap(help, 68, 48), true, true)
 	t.app.SetFocus(help)
 }

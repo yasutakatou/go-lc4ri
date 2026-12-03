@@ -23,6 +23,7 @@ type Config struct {
 	ConfirmDangerous  bool              `json:"confirmDangerous"`
 	Shell             *string           `json:"shell"`
 	Keybindings       map[string]string `json:"keybindings"`
+	Git               GitConfig         `json:"git"`
 }
 
 // DefaultConfig returns the built-in defaults (matches DEFAULT_CONFIG).
@@ -39,6 +40,7 @@ func DefaultConfig() Config {
 		ConfirmDangerous:  true,
 		Shell:             nil,
 		Keybindings:       defaultKeybindings(),
+		Git:               DefaultGitConfig(),
 	}
 }
 
@@ -108,6 +110,7 @@ func LoadConfig() Config {
 		ConfirmDangerous  *bool             `json:"confirmDangerous"`
 		Shell             *string           `json:"shell"`
 		Keybindings       map[string]string `json:"keybindings"`
+		Git               json.RawMessage   `json:"git"`
 	}
 	if json.Unmarshal(data, &raw) != nil {
 		return cfg
@@ -144,6 +147,14 @@ func LoadConfig() Config {
 	}
 	for action, spec := range raw.Keybindings {
 		cfg.Keybindings[action] = spec
+	}
+	if len(raw.Git) > 0 {
+		// Decode onto the defaults so omitted keys keep them; a malformed
+		// section is ignored as a whole rather than half-applied.
+		g := cfg.Git
+		if json.Unmarshal(raw.Git, &g) == nil {
+			cfg.Git = g
+		}
 	}
 	return cfg
 }

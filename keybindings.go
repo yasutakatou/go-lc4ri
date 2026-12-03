@@ -24,10 +24,13 @@ const (
 	actResizeGrow   = "resizeGrow"
 	actNextStep     = "nextStep"
 	actPrevStep     = "prevStep"
+	actGitPull      = "gitPull"
+	actGitPush      = "gitPush"
+	actGitSettings  = "gitSettings"
 )
 
 // actionOrder lists the bindable actions in the order they are documented.
-var actionOrder = []string{actQuit, actHelp, actPreview, actSave, actRun, actRunAll, actCancel, actFocus, actResizeShrink, actResizeGrow, actNextStep, actPrevStep}
+var actionOrder = []string{actQuit, actHelp, actPreview, actSave, actRun, actRunAll, actCancel, actFocus, actResizeShrink, actResizeGrow, actNextStep, actPrevStep, actGitPull, actGitPush, actGitSettings}
 
 // defaultKeybindings mirrors the shortcuts this CLI shipped with before
 // keybindings became configurable.
@@ -47,6 +50,11 @@ func defaultKeybindings() map[string]string {
 		// shell keeps Ctrl-N / Ctrl-P (history) for itself — see onKey.
 		actNextStep: "Ctrl-N",
 		actPrevStep: "Ctrl-P",
+		// Git integration (see tui_git.go). F11 is left alone: macOS reserves it
+		// for "Show Desktop" by default.
+		actGitPull:     "F4",
+		actGitPush:     "F12",
+		actGitSettings: "Ctrl-G",
 	}
 }
 

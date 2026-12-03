@@ -94,6 +94,13 @@ the document is left untouched — no empty ` ```output ` block, no green
   ` ```yaml file.yml ` auto-write, `include:` another runbook.
 - **Safety** — `denyList` / `allowList` / `dangerousPatterns`, with a confirm
   modal in the TUI.
+- **Git integration** — `F4` pulls the configured branch of the configured
+  repository; `F12` saves the runbook and runs `add` / `commit` / `push` in one
+  go, onto a **new branch named from the repository name and the date**
+  (`{repo}-{date}-{time}`), never the branch you were on. `Ctrl-G` opens the git
+  settings. Repository, branch and credentials — a **GitHub App** or a
+  **personal access token** — can each come from `config.json`, environment
+  variables or the in-app form. See [Git integration](#git-integration).
 - **Cross-platform** — Linux / macOS / Windows (PowerShell / Git Bash / CMD).
 
 ---
@@ -316,6 +323,9 @@ always reflect whatever is actually configured, not these defaults.
 | `F8` | Cancel the running block / document run (stops the AND-chain and retries, interrupts the current command) | `cancel` |
 | `F3` | Toggle the read-only Markdown preview (dismiss with `Esc` or `F3`) | `preview` |
 | `F6` / `F7` | Shrink / grow the terminal pane (widen / narrow the editor) | `resizeShrink` / `resizeGrow` |
+| `F4` | Git **pull**: check out the configured branch and pull it; the runbook reloads if it changed — see [Git integration](#git-integration) | `gitPull` |
+| `F12` | Git **commit & push**: save, `git add -A`, commit on a new auto-named branch and push it | `gitPush` |
+| `Ctrl-G` | Git **settings** form (repository, branch, PAT / GitHub App) for the running session | `gitSettings` |
 | mouse click | Focus a pane | — (not bindable) |
 | `F1` | Help overlay (dismiss with `Esc` or `F1`) | `help` |
 | `F10` | Quit (or type `exit` in the shell) | `quit` |
@@ -324,6 +334,197 @@ always reflect whatever is actually configured, not these defaults.
 > App Exposé), so resize is bound to **`F6` / `F7`**. `Ctrl-↑/↓` still works as a
 > fixed fallback on terminals that deliver those keys to the application,
 > regardless of how `resizeShrink` / `resizeGrow` are configured.
+
+## Git integration
+
+The TUI keeps the runbook's repository in sync with its remote without leaving
+the editor. A typical loop: **`F4`** pull the latest runbooks → run them with
+`F5` / `F9` → **`F12`** push the executed runbook, output blocks included, to a
+fresh branch → open a pull request.
+
+| Key (default) | Action | `keybindings` action |
+|---|---|---|
+| `F4` | **Pull** the configured branch | `gitPull` |
+| `F12` | **Commit & push** to an auto-named branch | `gitPush` |
+| `Ctrl-G` | **Git settings** form | `gitSettings` |
+
+Git runs in the background, so a slow network never freezes the editor. The
+outcome is shown on the status bar; a failure opens a panel with git's own
+message (credentials redacted), closed with `Esc` / `Enter`. Pull and push are
+refused while a runbook run is in progress. Requires `git` ≥ 2.31 on `PATH`.
+
+### Choosing the repository
+
+| Setting | Meaning |
+|---|---|
+| `repository` | The local working copy. **Empty = the repository containing the opened runbook.** A relative path is resolved against the runbook's directory; `~` is expanded. |
+| `url` | The remote URL to pull from / push to. Empty = the named `remote`. When `repository` names a missing or empty directory and `url` is set, `F4` **clones** it there. |
+| `remote` | The named remote used when `url` is empty (default `origin`). |
+| `branch` | The branch `F4` pulls. Empty = the currently checked-out branch. |
+
+### Pull — `F4`
+
+1. `git fetch <remote|url> refs/heads/<branch>`
+2. If another branch is checked out: `git checkout <branch>` — created from the
+   remote (tracking it) if it does not exist locally.
+3. Integrate according to `pullStrategy`: `ff-only` (default,
+   `git merge --ff-only`), `merge` (`git merge --no-edit`) or `rebase`.
+
+If the pull changed the open runbook on disk, the editor reloads it. If the
+editor holds **unsaved edits they are kept** and the status bar warns that
+saving would overwrite the pulled version.
+
+### Commit & push — `F12`
+
+1. Save the runbook if it has unsaved edits.
+2. Generate the push branch name from `pushBranchTemplate`
+   (default `{repo}-{date}-{time}`, e.g. `runbooks-20261203-093015`).
+3. `git checkout -b <new branch>` → `git add -A` → `git commit -m <commitMessage>`.
+4. `git push -u <remote|url> HEAD:refs/heads/<new branch>`.
+
+The pushed branch is **always different from the branch you were on**: a
+generated name that equals the current branch, the pull branch or an existing
+local branch gets `-2`, `-3`, … appended. The working copy then stays on the new
+branch, so your original branch never gets ahead of its remote, and the next
+`F4` switches back to the pull branch cleanly.
+
+| Placeholder | Value (branch template and commit message) |
+|---|---|
+| `{repo}` | Repository name, from the remote URL (`…/runbooks.git` → `runbooks`), else the working copy's directory name |
+| `{branch}` | The branch you were on (`detached` on a detached HEAD) |
+| `{date}` / `{time}` | `YYYYMMDD` / `HHMMSS` (local time) |
+| `{user}` | Your OS login name |
+| `{file}` | The runbook's file name without its extension |
+| `{pushBranch}` | The generated branch (commit message only) |
+
+The expanded name is made safe for git (spaces and `~ ^ : ? * [ \` become `-`,
+`..` is collapsed to `.`, a leading `-` / `.` and a trailing `.lock` are
+removed), e.g.
+`ops/{user}/{file}-{date}` → `ops/taro/deploy-20261203`.
+
+- A clean working tree gives "nothing to commit"; nothing is pushed.
+- If the commit fails (a `pre-commit` hook, no `user.name` / `user.email`
+  configured, …) the new branch is removed and you are back on your branch with
+  your changes intact.
+- If the **push** fails (network, credentials), the commit stays on the new
+  local branch. Fix the cause and press `F12` again: a generated branch that was
+  never pushed is retried as-is, without a new commit.
+- `git add -A` stages everything in the repository that `.gitignore` does not
+  exclude, not just the runbook.
+
+### Authentication — GitHub App or personal access token
+
+| `auth.method` | Credential sent |
+|---|---|
+| `auto` (default) | The **GitHub App** token when an App is configured — falling back to the PAT (with a note on the status bar) if the App token cannot be obtained — otherwise the **PAT**, otherwise nothing |
+| `app` | GitHub App installation token only |
+| `pat` | Personal access token only |
+| `none` | Nothing — git's own credential helper / SSH keys apply |
+
+**Personal access token** — a classic or fine-grained token with read/write
+access to the repository's contents (`repo` scope / "Contents: Read and
+write"). It is sent as HTTP Basic auth with the user name `auth.username`
+(default `x-access-token`, which GitHub accepts; use e.g. `oauth2` for GitLab).
+
+**GitHub App** — set `appID` (the App ID, or its Client ID) and the private key
+— `privateKeyPath` (the `.pem` downloaded from the App's settings) or
+`privateKey` (the PEM text itself, meant for CI secrets). `installationID` is
+optional: when it is empty the installation is looked up from the remote's
+owner/repo. The CLI signs a short-lived RS256 JWT, exchanges it for an
+installation token (`POST /app/installations/{id}/access_tokens`) and caches the
+token until a minute before it expires. The App needs the **Contents: Read and
+write** permission and must be installed on the repository. For GitHub
+Enterprise Server the API URL is derived from the remote host
+(`https://HOST/api/v3`); set `auth.apiURL` to override it.
+
+How the token reaches git:
+
+- Only for **HTTPS** remotes. With an SSH remote the token is ignored (the
+  status bar says so) and your SSH keys are used.
+- It is handed to the git child process as an `http.<scheme>://<host>/.extraHeader`
+  through `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`
+  environment variables — never on the command line, in the remote URL or in
+  `.git/config` — and is scoped to the remote's host.
+- Git runs without a terminal and with `GIT_TERMINAL_PROMPT=0`, so missing or
+  wrong credentials fail with an error instead of a password prompt hijacking
+  the TUI.
+
+### Git settings: config file, environment variables, in-app form
+
+Every setting can be given in three places; **later ones win**:
+
+```
+"git" section of ~/.go-lc4ri/config.json  <  environment variables  <  Ctrl-G form
+```
+
+**Config file** (`~/.go-lc4ri/config.json`):
+
+```jsonc
+{
+  "git": {
+    "repository": "~/work/runbooks",       // "" = the runbook's own repository
+    "url": "",                             // "" = the URL of "remote"
+    "remote": "origin",
+    "branch": "main",                      // "" = the current branch
+    "pullStrategy": "ff-only",             // ff-only | merge | rebase
+    "pushBranchTemplate": "{repo}-{date}-{time}",
+    "commitMessage": "code-lc4ri: update {file} ({date} {time})",
+    "timeoutSec": 120,                     // per git command, network included
+    "auth": {
+      "method": "auto",                    // auto | app | pat | none
+      "username": "x-access-token",
+      "token": "",                         // personal access token
+      "appID": "123456",                   // GitHub App ID (a number is accepted too)
+      "installationID": "",                // "" = looked up from owner/repo
+      "privateKeyPath": "~/.config/my-app.private-key.pem",
+      "privateKey": "",                    // PEM text (prefer privateKeyPath)
+      "apiURL": ""                         // "" = https://api.github.com / https://HOST/api/v3
+    }
+  }
+}
+```
+
+**Environment variables** (only non-empty ones take effect):
+
+| Variable | Setting |
+|---|---|
+| `GO_LC4RI_GIT_REPO` | `repository` |
+| `GO_LC4RI_GIT_URL` | `url` |
+| `GO_LC4RI_GIT_REMOTE` | `remote` |
+| `GO_LC4RI_GIT_BRANCH` | `branch` |
+| `GO_LC4RI_GIT_PULL_STRATEGY` | `pullStrategy` |
+| `GO_LC4RI_GIT_PUSH_BRANCH` | `pushBranchTemplate` |
+| `GO_LC4RI_GIT_COMMIT_MESSAGE` | `commitMessage` |
+| `GO_LC4RI_GIT_TIMEOUT` | `timeoutSec` |
+| `GO_LC4RI_GIT_AUTH` | `auth.method` |
+| `GO_LC4RI_GIT_USERNAME` | `auth.username` |
+| `GO_LC4RI_GIT_TOKEN` | `auth.token` (personal access token) |
+| `GO_LC4RI_GITHUB_APP_ID` | `auth.appID` |
+| `GO_LC4RI_GITHUB_APP_INSTALLATION_ID` | `auth.installationID` |
+| `GO_LC4RI_GITHUB_APP_PRIVATE_KEY_PATH` | `auth.privateKeyPath` |
+| `GO_LC4RI_GITHUB_APP_PRIVATE_KEY` | `auth.privateKey` (PEM text) |
+| `GO_LC4RI_GITHUB_API_URL` | `auth.apiURL` |
+
+```bash
+export GO_LC4RI_GIT_REPO=~/work/runbooks
+export GO_LC4RI_GIT_BRANCH=main
+export GO_LC4RI_GIT_TOKEN=github_pat_xxxxxxxx      # or the GitHub App variables
+code-lc4ri ~/work/runbooks/deploy.md
+```
+
+**In-app form** — `Ctrl-G` opens a form with every setting except the inline
+`privateKey`, pre-filled with the values in effect:
+
+- **Apply** — use the values for the rest of this session only.
+- **Save** — apply, and also write them to the `git` section of
+  `~/.go-lc4ri/config.json`. Other keys and their order are kept. The file is
+  made private (`0600`) when it then holds a token or key. Values that came from
+  environment variables and were not changed in the form are **not** written,
+  so a token you keep in `GO_LC4RI_GIT_TOKEN` never ends up in the file.
+- **Cancel** / `Esc` — discard the edits.
+
+Invalid combinations (an unknown pull strategy, `pat` without a token, `app`
+without an App ID and key) are refused with the reason shown in the form.
 
 ---
 
@@ -491,7 +692,16 @@ to edit. All keys are optional.
     "cancel": "F8",
     "focus": "F2",
     "resizeShrink": "F6",
-    "resizeGrow": "F7"
+    "resizeGrow": "F7",
+    "gitPull": "F4",
+    "gitPush": "F12",
+    "gitSettings": "Ctrl-G"
+  },
+  "git": {                                // repository, branch & credentials for F4 / F12 —
+    "repository": "",                     //   see "Git integration" for every key and the
+    "branch": "",                         //   GO_LC4RI_GIT_* environment variables
+    "pushBranchTemplate": "{repo}-{date}-{time}",
+    "auth": { "method": "auto", "token": "", "appID": "", "privateKeyPath": "" }
   }
 }
 ```
@@ -521,6 +731,9 @@ the resolved bindings, not the hardcoded defaults.
 | `resizeGrow` | `F7` | Grow the terminal pane |
 | `nextStep` | `Ctrl-N` | Jump to the next runnable step (editor focus only) |
 | `prevStep` | `Ctrl-P` | Jump to the previous runnable step (editor focus only) |
+| `gitPull` | `F4` | Pull the configured branch of the configured repository |
+| `gitPush` | `F12` | Save, `git add -A`, commit on a new auto-named branch and push it |
+| `gitSettings` | `Ctrl-G` | Open the git settings form |
 
 A key spec is a function key (`F1`–`F12`), a named key (`Esc`, `Enter`, `Tab`,
 `Up`/`Down`/`Left`/`Right`, `Home`/`End`, `PgUp`/`PgDn`, `Backspace`,
@@ -568,6 +781,10 @@ make clean
 |---|---|
 | `parser.go` | Runbook grammar (lists, numbered vars, directives, fences) |
 | `config.go` | `~/.go-lc4ri/config.json` loading + first-run auto-generation |
+| `gitconfig.go` | The `git` settings: defaults, `GO_LC4RI_GIT_*` overlay, validation, saving to `config.json` |
+| `gitauth.go` | Git credentials: personal access token / GitHub App (JWT → installation token), header injection, redaction |
+| `gitops.go` | Pull and commit-and-push via the `git` CLI; push-branch name generation |
+| `tui_git.go` | The `F4` / `F12` / `Ctrl-G` handlers and the git settings form |
 | `keybindings.go` | Parses/resolves the `keybindings` config into TUI key bindings; validates for duplicates |
 | `engine.go` | Execution engine (AND-chain, parallel, retry, streaming, security) |
 | `tui.go` | tview / tcell terminal UI |

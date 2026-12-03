@@ -60,7 +60,19 @@ TUI shortcuts (also shown in-app with ` + keys[actHelp] + `; reassignable via
   ` + keys[actRunAll] + `           run the whole document top to bottom
   ` + keys[actCancel] + `           cancel a run in progress
   ` + keys[actResizeShrink] + ` / ` + keys[actResizeGrow] + `      shrink / grow the terminal pane
+  ` + keys[actGitPull] + `           git pull: check out the configured branch and pull it
+  ` + keys[actGitPush] + `          git push: save, add -A, commit to a new auto-named branch
+               (template {repo}-{date}-{time}) and push it
+  ` + keys[actGitSettings] + `       git settings (repository, branch, PAT / GitHub App)
   ` + keys[actHelp] + `           help          ` + keys[actQuit] + `   quit (or type 'exit' in the shell)
+
+Git settings (later wins): the "git" section of ~/.go-lc4ri/config.json <
+environment variables < the in-app settings form.
+  GO_LC4RI_GIT_REPO / _URL / _REMOTE / _BRANCH / _PULL_STRATEGY
+  GO_LC4RI_GIT_PUSH_BRANCH / _COMMIT_MESSAGE / _TIMEOUT
+  GO_LC4RI_GIT_AUTH (auto|app|pat|none) / _USERNAME / _TOKEN (PAT)
+  GO_LC4RI_GITHUB_APP_ID / _INSTALLATION_ID / _PRIVATE_KEY_PATH / _PRIVATE_KEY
+  GO_LC4RI_GITHUB_API_URL
 `)
 }
 
