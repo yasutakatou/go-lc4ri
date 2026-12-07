@@ -97,7 +97,9 @@ the document is left untouched — no empty ` ```output ` block, no green
 - **Git integration** — `F4` pulls the configured branch of the configured
   repository; `F12` saves the runbook and runs `add` / `commit` / `push` in one
   go, onto a **new branch named from the repository name and the date**
-  (`{repo}-{date}-{time}`), never the branch you were on. `Ctrl-G` opens the git
+  (`{repo}-{date}-{time}`), never the branch you were on. A **`- git: push`**
+  step in the runbook does the same as `F12` when a run reaches it (also in
+  headless `run`). `Ctrl-G` opens the git
   settings. Repository, branch and credentials — a **GitHub App** or a
   **personal access token** — can each come from `config.json`, environment
   variables or the in-app form. See [Git integration](#git-integration).
@@ -201,8 +203,8 @@ Put the cursor anywhere in a block of steps (or at its first line) and press
 **`F5`** (or **`Ctrl-R`**). Execution runs **from the cursor down to the next boundary** (a blank
 line, `***` / `---` horizon, or an output fence) as one batch, driving the
 **same LC4RI engine** as headless `run`: the AND-chain, numbered/named variables,
-`assert:`, `[parallel]`, `[retry:]`, `prompt:`, `write:`, `include:`, `# env:`
-and fenced ` ```bash ` / ` ```yaml ` blocks all apply.
+`assert:`, `[parallel]`, `[retry:]`, `prompt:`, `write:`, `include:`,
+`git: push`, `# env:` and fenced ` ```bash ` / ` ```yaml ` blocks all apply.
 
 If the region from the cursor to that boundary contains **no runnable step**,
 `F5` does nothing at all and says so in the status bar:
@@ -340,7 +342,9 @@ always reflect whatever is actually configured, not these defaults.
 The TUI keeps the runbook's repository in sync with its remote without leaving
 the editor. A typical loop: **`F4`** pull the latest runbooks → run them with
 `F5` / `F9` → **`F12`** push the executed runbook, output blocks included, to a
-fresh branch → open a pull request.
+fresh branch → open a pull request. The push can also be written into the
+runbook as a **`- git: push`** step, so it happens as part of the run — see
+[Commit & push from a runbook step](#commit--push-from-a-runbook-step).
 
 | Key (default) | Action | `keybindings` action |
 |---|---|---|
@@ -350,8 +354,9 @@ fresh branch → open a pull request.
 
 Git runs in the background, so a slow network never freezes the editor. The
 outcome is shown on the status bar; a failure opens a panel with git's own
-message (credentials redacted), closed with `Esc` / `Enter`. Pull and push are
-refused while a runbook run is in progress. Requires `git` ≥ 2.31 on `PATH`.
+message (credentials redacted), closed with `Esc` / `Enter`. The pull and push
+keys are refused while a runbook run is in progress (a `- git: push` step is
+how to push from inside a run). Requires `git` ≥ 2.31 on `PATH`.
 
 ### Choosing the repository
 
@@ -411,6 +416,65 @@ removed), e.g.
   never pushed is retried as-is, without a new commit.
 - `git add -A` stages everything in the repository that `.gitignore` does not
   exclude, not just the runbook.
+
+### Commit & push from a runbook step
+
+A **`- git: push`** list item does exactly what `F12` does, at the moment a run
+reaches it, so a runbook can publish its own results without anyone pressing a
+key. It is a directive like `assert:` or `write:`:
+
+```markdown
+## Deploy
+- kubectl apply -f app.yaml
+  - kubectl rollout status deployment/app
+    - git: push        ← runs only if the rollout succeeded
+```
+
+**In the TUI** (`F5` / `F9`), the step:
+
+1. saves the runbook — including the ` ```output ` block captured **up to this
+   step** — then
+2. runs the same `git checkout -b` / `add -A` / `commit` / `push` as `F12`,
+   with the same settings (`config.json`, `GO_LC4RI_GIT_*` variables and the
+   `Ctrl-G` form), the same `pushBranchTemplate` and `commitMessage`, and
+3. writes the outcome into the output block, then the run continues with the
+   next step:
+
+````
+```output
+[ kubectl rollout status deployment/app ] Mon Dec 07 09:51:25 2026
+deployment "app" successfully rolled out
+---
+[ git: push ] Mon Dec 07 09:51:26 2026
+[git: pushed 4665c6c to origin as runbooks-20261207-095126 (from main)]
+```
+````
+
+The commit holds the runbook as it was when the step started, so the
+`[git: pushed …]` result line itself is not in it. It is in the editor, unsaved;
+save it with `Ctrl-S`, or push it with a later `git: push` / `F12`.
+
+**In headless `run`**, the step commits and pushes the working tree the same
+way, with the settings from `config.json`'s `git` section and the
+`GO_LC4RI_GIT_*` variables. `run` never modifies the runbook itself, so the
+commit holds whatever the earlier steps changed on disk. With `--dry-run` the
+step only reports what it would do.
+
+Behaviour shared by both modes:
+
+- It is a step like any other. It follows the AND-chain (indent it under the
+  step it depends on). A failed push counts as a failure: it breaks the chain,
+  shows `[git push failed: …]` with git's message, and makes `run` exit
+  non-zero. Reports list it as `git: push`.
+- A clean working tree ("nothing to commit") is **not** a failure: nothing is
+  pushed and the run carries on.
+- During a run, the `F4` / `F12` keys stay refused, but the `git: push` step
+  is allowed because it is part of the run. If a pull or push started from a
+  key is still in flight, the step fails instead of waiting for it.
+- The run waits while git works. `F8` stops the run after the push has
+  finished; the push itself is not interrupted.
+- The syntax is exactly `git: push` (case-insensitive, after `- `). Without the
+  colon, `- git push` is an ordinary shell command and runs as one.
 
 ### Authentication — GitHub App or personal access token
 
@@ -656,6 +720,18 @@ and the status bar will say so.
 - open: notes.md     ← editor-only; reported as skipped in the CLI
 ```
 
+### Git push
+
+```markdown
+- ./collect-results.sh
+  - git: push        ← save, git add -A, commit on a new branch and push (what F12 does)
+```
+
+Runs the same add / commit / push as the `F12` key when the run reaches it, in
+the TUI and in headless `run`. A failed push breaks the AND-chain; "nothing to
+commit" does not. See
+[Commit & push from a runbook step](#commit--push-from-a-runbook-step).
+
 ---
 
 ## Configuration
@@ -784,7 +860,7 @@ make clean
 | `gitconfig.go` | The `git` settings: defaults, `GO_LC4RI_GIT_*` overlay, validation, saving to `config.json` |
 | `gitauth.go` | Git credentials: personal access token / GitHub App (JWT → installation token), header injection, redaction |
 | `gitops.go` | Pull and commit-and-push via the `git` CLI; push-branch name generation |
-| `tui_git.go` | The `F4` / `F12` / `Ctrl-G` handlers and the git settings form |
+| `tui_git.go` | The `F4` / `F12` / `Ctrl-G` handlers, the git settings form, and the TUI side of the `- git: push` step |
 | `keybindings.go` | Parses/resolves the `keybindings` config into TUI key bindings; validates for duplicates |
 | `engine.go` | Execution engine (AND-chain, parallel, retry, streaming, security) |
 | `tui.go` | tview / tcell terminal UI |

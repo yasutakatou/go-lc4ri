@@ -29,6 +29,16 @@ type gitResult struct {
 	Notes        []string // non-fatal remarks (auth fallback, …)
 }
 
+// line renders the result as one plain-text line: the summary followed by any
+// notes in parentheses (the "- git: push" directive's output line).
+func (r gitResult) line() string {
+	s := r.Summary
+	for _, n := range r.Notes {
+		s += " (" + n + ")"
+	}
+	return s
+}
+
 // gitOp runs one pull or commit-and-push against the configured repository.
 // It shells out to the git CLI, so whatever the user's git honours (SSH keys,
 // credential helpers, hooks, .gitignore, signing) keeps working; only an HTTPS

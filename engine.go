@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -48,6 +49,13 @@ type RunOptions struct {
 	// sets this so commands run in the visible terminal (with output streamed
 	// straight back into the document) instead of an invisible child process.
 	ExecCommand func(cmd string) ExecResult
+
+	// GitPush performs the "- git: push" directive: the same add / commit /
+	// push to a freshly named branch as the TUI's gitPush key (F12). It returns
+	// a one-line summary of the outcome, or errNothingToCommit for a clean
+	// working tree (which is not a failure). Nil means the directive is
+	// unsupported in this mode and fails.
+	GitPush func() (string, error)
 }
 
 func (o RunOptions) command(s string) {
@@ -689,6 +697,16 @@ func (e *Engine) RunWith(lines []string, startIdx int, stopAtBoundary bool, opts
 			chainRecord(depth, code == 0)
 			continue
 		}
+		// git: push directive — what the gitPush key (F12) does, mid-run.
+		if IsGitPushDirective(noPar) {
+			ok := e.handleGitPush(opts)
+			ranAny = true
+			if !ok {
+				failures++
+			}
+			chainRecord(depth, ok)
+			continue
+		}
 		// assert: directive.
 		if a, ok := ParseAssert(noPar); ok {
 			pass := e.evalAssert(a)
@@ -912,6 +930,48 @@ func (e *Engine) handleWrite(wd WriteDirective, lines []string, i int, opts RunO
 		}
 	}
 	return fb.Consumed
+}
+
+// gitPushStep is the name a "- git: push" step is announced and reported under.
+const gitPushStep = "git: push"
+
+// handleGitPush runs the "- git: push" directive through opts.GitPush and
+// reports the outcome like a command: a header, a result line and a report
+// entry. A clean working tree ("nothing to commit") is a success, so a runbook
+// that pushes at the end stays green when it changed nothing.
+func (e *Engine) handleGitPush(opts RunOptions) bool {
+	opts.command(gitPushStep)
+	start := time.Now()
+	if opts.DryRun {
+		opts.output("[dry-run] would git add -A / commit / push to a new branch\n")
+		e.Entries = append(e.Entries, ReportEntry{Command: gitPushStep, Output: "[dry-run]", Ts: start, Duration: time.Since(start), OK: true})
+		return true
+	}
+	if opts.GitPush == nil {
+		msg := "[git: push is unsupported in this mode]"
+		opts.info(msg)
+		e.Entries = append(e.Entries, ReportEntry{Command: gitPushStep, Output: msg, Code: 1, Ts: start, Duration: time.Since(start)})
+		return false
+	}
+	summary, err := opts.GitPush()
+	var msg string
+	ok := true
+	switch {
+	case errors.Is(err, errNothingToCommit):
+		msg = "[git: nothing to commit — the working tree is clean]"
+	case err != nil:
+		msg = "[git push failed: " + strings.TrimSpace(err.Error()) + "]"
+		ok = false
+	default:
+		msg = "[git: " + summary + "]"
+	}
+	opts.info(msg)
+	code := 0
+	if !ok {
+		code = 1
+	}
+	e.Entries = append(e.Entries, ReportEntry{Command: gitPushStep, Output: msg, Code: code, Ts: start, Duration: time.Since(start), OK: ok})
+	return ok
 }
 
 func (e *Engine) handleInclude(p string, opts RunOptions) int {

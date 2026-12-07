@@ -510,13 +510,22 @@ func (t *tui) resizeTerm(delta int) {
 
 // save writes the editor buffer to disk.
 func (t *tui) save() {
-	if err := os.WriteFile(t.file, []byte(t.editor.GetText()), 0o644); err != nil {
+	if err := t.writeDoc(); err != nil {
 		t.flash("[red]save failed: " + tview.Escape(err.Error()) + "[-]")
 		return
 	}
+	t.flash("[green]saved " + tview.Escape(t.file) + "[-]")
+}
+
+// writeDoc writes the editor buffer to disk and clears the unsaved flag,
+// without touching the status bar.
+func (t *tui) writeDoc() error {
+	if err := os.WriteFile(t.file, []byte(t.editor.GetText()), 0o644); err != nil {
+		return err
+	}
 	t.dirty = false
 	t.editor.SetTitle(t.docTitle())
-	t.flash("[green]saved " + tview.Escape(t.file) + "[-]")
+	return nil
 }
 
 // runFromEditor runs the block of commands from the cursor down to the next
@@ -723,6 +732,7 @@ func (t *tui) runEngine(lines []string, startIdx int, sess *runSession, stopAtBo
 		OnInfo:      func(text string) { t.sessInfo(sess, text) },
 		Prompt:      t.askPrompt,
 		ConfirmRun:  t.askConfirm,
+		GitPush:     t.gitPushFromRun,
 	}
 	res := eng.RunWith(lines, startIdx, stopAtBoundary, opts)
 
@@ -1367,8 +1377,8 @@ func (t *tui) showHelp() {
     [yellow]%RUN%[-] / [yellow]Ctrl-R[-]  run the block from the cursor to the next
                   boundary (blank line / *** / output block); all
                   commands and directives (write:, prompt:, assert:,
-                  [retry], [parallel], include:, # env:, 1. vars,
-                  ` + "```bash / ```yaml" + ` blocks) run in order, their
+                  [retry], [parallel], include:, git: push, # env:,
+                  1. vars, ` + "```bash / ```yaml" + ` blocks) run in order, their
                   output streaming back as a ` + "```output" + ` block.
                   The block's first line is flagged with two leading
                   spaces and drawn [green]green[-] once run, so you can see
@@ -1400,6 +1410,8 @@ func (t *tui) showHelp() {
                   (the runbook is reloaded if it changed and is saved)
     [yellow]%GITPUSH%[-]          push: save, then add -A / commit / push to a new
                   branch named by the template ({repo}-{date}-{time})
+    [white]- git: push[-]  the same as %GITPUSH%, written as a runbook step: runs
+                  when %RUN% / %RUNALL% reaches it, committing the output so far
     [yellow]%GITSET%[-]       git settings: repository, branch, PAT / GitHub App
                   (also via GO_LC4RI_GIT_* variables or config.json)
 

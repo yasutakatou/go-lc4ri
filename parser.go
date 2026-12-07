@@ -72,6 +72,7 @@ var (
 	reParallel     = regexp.MustCompile(`(?i)^\[parallel\]\s*`)
 	reRetry        = regexp.MustCompile(`(?i)^\[retry:\s*(\d+)(?:\s*,\s*(?:interval:)?\s*(\d+)(s|ms)?)?\]\s*`)
 	reWrite        = regexp.MustCompile(`(?i)^(\t*)- write:\s+(.+)$`)
+	reGitPush      = regexp.MustCompile(`(?i)^git:\s*push\s*$`)
 	rePrompt       = regexp.MustCompile(`(?i)^(\t*)- prompt:\s+(secret\s+)?\{([A-Za-z_][A-Za-z0-9_]*)\}\s+(.+)$`)
 	reVar          = regexp.MustCompile(`\{([^{}\s]+)\}`)
 	reFenceOpen    = regexp.MustCompile("^(\\s*)(`{3,}|~{3,})[^\\n]*$")
@@ -248,6 +249,14 @@ func ParseWriteDirective(line string) (WriteDirective, bool) {
 		return WriteDirective{}, false
 	}
 	return WriteDirective{Depth: len(m[1]), FilePath: strings.TrimSpace(m[2])}, true
+}
+
+// IsGitPushDirective reports whether a list-command body is the "git: push"
+// directive: the same save + git add -A / commit / push to a freshly named
+// branch that the TUI's gitPush key (F12 by default) performs, triggered from
+// the runbook itself.
+func IsGitPushDirective(body string) bool {
+	return reGitPush.MatchString(strings.TrimSpace(body))
 }
 
 // PromptDirective is a parsed "- prompt: {VAR} message" directive.

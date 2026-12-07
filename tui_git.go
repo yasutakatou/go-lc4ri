@@ -13,9 +13,10 @@ import (
 // Git integration for the TUI: the gitPull key pulls the configured branch,
 // the gitPush key commits everything to a freshly named branch and pushes it,
 // and the gitSettings key opens a form that changes the git settings for the
-// running session (and optionally saves them to config.json). The operations
-// themselves live in gitops.go and run on a background goroutine, so a slow
-// network never freezes the editor.
+// running session (and optionally saves them to config.json). A "- git: push"
+// step in the runbook does what the gitPush key does, from inside a run. The
+// operations themselves live in gitops.go and run on a background goroutine,
+// so a slow network never freezes the editor.
 
 // initGit computes the effective git settings once: config.json, overlaid by
 // the GO_LC4RI_GIT_* environment. The in-app form overrides both later.
@@ -126,6 +127,81 @@ func (t *tui) gitPush() {
 			t.flashGitResult(res, "")
 		})
 	}()
+}
+
+// claimGitForRun claims the git slot for a "- git: push" step. Unlike
+// beginGit it does not refuse because a run is in progress — the step is part
+// of that run — only because another git operation is already in flight.
+func (t *tui) claimGitForRun() bool {
+	t.capMu.Lock()
+	defer t.capMu.Unlock()
+	if t.gitBusy {
+		return false
+	}
+	t.gitBusy = true
+	return true
+}
+
+// gitPushFromRun implements RunOptions.GitPush for the "- git: push" directive:
+// what the gitPush key does — save the runbook if it has unsaved edits, then
+// commit everything on a newly generated branch and push it — started by the
+// engine in the middle of an F5 / F9 run. The saved runbook therefore carries
+// the ```output block captured up to this step.
+//
+// It is called on the engine goroutine. The settings and the buffer belong to
+// the UI thread, so that part is queued there; the queue is FIFO, so every
+// output line the run produced before this step is already in the buffer when
+// it is saved. The git commands themselves then run here, blocking the run
+// (not the editor) until they finish. Failures go into the output block and
+// the status bar rather than the error panel, which would take focus mid-run.
+func (t *tui) gitPushFromRun() (string, error) {
+	type prepared struct {
+		op  *gitOp
+		err error
+	}
+	ch := make(chan prepared, 1)
+	t.app.QueueUpdateDraw(func() {
+		t.initGit()
+		if err := t.git.validate(); err != nil {
+			ch <- prepared{err: err}
+			return
+		}
+		if !t.claimGitForRun() {
+			ch <- prepared{err: errors.New("another git operation is already running")}
+			return
+		}
+		t.renderDoc()
+		if t.dirty {
+			if err := t.writeDoc(); err != nil {
+				t.endGit()
+				ch <- prepared{err: fmt.Errorf("saving the runbook: %v", err)}
+				return
+			}
+		}
+		t.flash("[yellow]git: add / commit / push to " + tview.Escape(t.gitTargetHint()) + " …[-]")
+		ch <- prepared{op: newGitOp(t.git, t.dir, t.file, t.gitAuth)}
+	})
+	p := <-ch
+	if p.err != nil {
+		return "", p.err
+	}
+
+	res, err := p.op.commitAndPush()
+	t.app.QueueUpdateDraw(func() {
+		t.endGit()
+		switch {
+		case errors.Is(err, errNothingToCommit):
+			t.flash("[yellow]git: nothing to commit — the working tree is clean[-]")
+		case err != nil:
+			t.flash("[red]git push failed — see the ```output block[-]")
+		default:
+			t.flashGitResult(res, "")
+		}
+	})
+	if err != nil {
+		return "", err
+	}
+	return res.line(), nil
 }
 
 // gitTargetHint names the remote an operation talks to, for progress messages.

@@ -43,6 +43,8 @@ func runHeadless(file string, dryRun bool, profile, report string) int {
 			fmt.Println(text)
 		},
 	}
+	auth := newGitAuth() // shared across steps, so a GitHub App token is reused
+	opts.GitPush = func() (string, error) { return headlessGitPush(cfg.Git, abs, auth) }
 
 	failures := eng.Run(lines, 0, false, opts)
 
@@ -57,6 +59,23 @@ func runHeadless(file string, dryRun bool, profile, report string) int {
 		return 0
 	}
 	return 1
+}
+
+// headlessGitPush implements RunOptions.GitPush for `run`: the add / commit /
+// push the TUI's gitPush key performs, against the repository configured by
+// config.json's "git" section overlaid by the GO_LC4RI_GIT_* variables (the
+// same settings the TUI starts with). `run` never modifies the runbook, so
+// unlike the TUI there is no buffer to save first.
+func headlessGitPush(g GitConfig, file string, auth *gitAuth) (string, error) {
+	g, _ = applyGitEnv(g, os.Getenv)
+	if err := g.validate(); err != nil {
+		return "", err
+	}
+	res, err := newGitOp(g, filepath.Dir(file), file, auth).commitAndPush()
+	if err != nil {
+		return "", err
+	}
+	return res.line(), nil
 }
 
 // reportStats summarizes a run for the report header/footer.
